@@ -1,0 +1,1275 @@
+; TinyNotePadXP - original compact Win32/MASM text editor
+; Build with 32-bit MASM and Crinkler.
+;
+; ml /nologo /c /coff /Cp /IC:\masm32\include TinyNotePadXP.masm
+; crinkler TinyNotePadXP.obj /OUT:TinyNotePadXP.exe /ENTRY:MainEntry \
+;   /SUBSYSTEM:WINDOWS /NOINITIALIZERS /TINYIMPORT /TRANSFORM:CALLS /ORDERTRIES:2000 \
+;   kernel32.lib user32.lib comdlg32.lib gdi32.lib
+
+.386
+.model flat, stdcall
+option casemap:none
+
+include windows.inc
+include user32.inc
+include kernel32.inc
+
+EXTERN _imp__GetModuleHandleA@4:PTR
+EXTERN _imp__LoadLibraryA@4:PTR
+EXTERN _imp__GetCommandLineA@0:PTR
+EXTERN _imp__CreateFileA@28:PTR
+EXTERN _imp__ReadFile@20:PTR
+EXTERN _imp__WriteFile@20:PTR
+EXTERN _imp__CloseHandle@4:PTR
+EXTERN _imp__GetLocalTime@4:PTR
+EXTERN _imp__GetDateFormatA@24:PTR
+EXTERN _imp__GetTimeFormatA@24:PTR
+EXTERN _imp__ExitProcess@4:PTR
+
+EXTERN _imp__RegisterClassA@4:PTR
+EXTERN _imp__CreateWindowExA@48:PTR
+EXTERN _imp__GetMessageA@16:PTR
+EXTERN _imp__TranslateMessage@4:PTR
+EXTERN _imp__DispatchMessageA@4:PTR
+EXTERN _imp__DefWindowProcA@16:PTR
+EXTERN _imp__SetWindowPos@28:PTR
+EXTERN _imp__SendMessageA@16:PTR
+EXTERN _imp__GetSystemMenu@8:PTR
+EXTERN _imp__AppendMenuA@16:PTR
+EXTERN _imp__CreateMenu@0:PTR
+EXTERN _imp__CreatePopupMenu@0:PTR
+EXTERN _imp__SetMenu@8:PTR
+EXTERN _imp__MessageBoxA@16:PTR
+EXTERN _imp__TrackPopupMenu@28:PTR
+EXTERN _imp__GetMessagePos@0:PTR
+EXTERN _imp__wsprintfA:PTR
+EXTERN _imp__RegisterWindowMessageA@4:PTR
+EXTERN _imp__IsDialogMessageA@8:PTR
+EXTERN _imp__DialogBoxIndirectParamA@20:PTR
+EXTERN _imp__GetDlgItemInt@16:PTR
+EXTERN _imp__EndDialog@8:PTR
+EXTERN _imp__CreateAcceleratorTableA@8:PTR
+EXTERN _imp__TranslateAcceleratorA@12:PTR
+
+EXTERN _imp__GetOpenFileNameA@4:PTR
+EXTERN _imp__GetSaveFileNameA@4:PTR
+EXTERN _imp__ChooseFontW@4:PTR
+EXTERN _imp__FindTextA@4:PTR
+EXTERN _imp__ReplaceTextA@4:PTR
+EXTERN _imp__PrintDlgA@4:PTR
+EXTERN _imp__PageSetupDlgA@4:PTR
+
+EXTERN _imp__StartDocA@8:PTR
+EXTERN _imp__StartPage@4:PTR
+EXTERN _imp__EndPage@4:PTR
+EXTERN _imp__EndDoc@4:PTR
+EXTERN _imp__GetDeviceCaps@8:PTR
+EXTERN _imp__DeleteDC@4:PTR
+
+IDC_EDIT       equ 100
+IDC_LINE       equ 101
+STATUS_HEIGHT  equ 20
+PATH_CAP       equ 260
+TITLE_CAP      equ 288
+FIND_CAP       equ 96
+
+CMD_CUT        equ 1
+CMD_COPY       equ 2
+CMD_PASTE      equ 3
+CMD_DELETE     equ 4
+CMD_UNDO       equ 5
+CMD_NEW        equ 6
+CMD_OPEN       equ 7
+CMD_SAVE       equ 8
+CMD_SAVEAS     equ 9
+CMD_PAGESETUP  equ 10
+CMD_PRINT      equ 11
+CMD_EXIT       equ 12
+CMD_FIND       equ 13
+CMD_FINDNEXT   equ 14
+CMD_REPLACE    equ 15
+CMD_GOTO       equ 16
+CMD_SELECTALL  equ 17
+CMD_TIME       equ 18
+CMD_WRAP       equ 19
+CMD_FONT       equ 20
+CMD_STATUS     equ 21
+CMD_HELP       equ 22
+CMD_ABOUT      equ 23
+MENU_END       equ 0FFh
+
+.data
+
+AppName        db "TinyNotePadXP",0
+RichDll        db "Msftedit",0
+RichClass      db "RICHEDIT50W",0
+StaticClass    db "STATIC",0
+Untitled       db "Untitled",0
+TitleTail      db " - TinyNotePadXP",0
+SaveQuestion   db "Save changes?",0
+FileFilter     db "All",0,"*.*",0,0
+FindMessage    db "commdlg_FindReplace",0
+StatusFormat   db "  Ln %d, Col %d",0
+HelpText       db "Ctrl+N/O/S/P/F/H/G; F3/F5",0
+AboutText      db "MASM editor",0
+
+MenuSpec LABEL BYTE
+    db CMD_NEW,"&New",0
+    db CMD_OPEN,"&Open...",0
+    db CMD_SAVE
+TxtSave db "&Save",0
+    db CMD_SAVEAS,"Save &As...",0
+    db 0
+    db CMD_PAGESETUP,"Page Set&up...",0
+    db CMD_PRINT,"&Print...",0
+    db 0
+    db CMD_EXIT,"E&xit",0
+    db MENU_END,"&File",0
+
+    db CMD_UNDO,"&Undo",0
+    db 0
+    db CMD_CUT,"Cu&t",0
+    db CMD_COPY,"&Copy",0
+    db CMD_PASTE,"&Paste",0
+    db CMD_DELETE,"De&lete",0
+    db 0
+    db CMD_FIND,"&Find...",0
+    db CMD_FINDNEXT,"Find &Next",0
+    db CMD_REPLACE,"&Replace...",0
+    db CMD_GOTO,"&Go To...",0
+    db 0
+    db CMD_SELECTALL,"Select &All",0
+    db CMD_TIME,"Time/&Date",0
+    db MENU_END,"&Edit",0
+
+    db CMD_WRAP,"&Word Wrap",0
+    db CMD_FONT,"&Font...",0
+    db MENU_END,"F&ormat",0
+
+    db CMD_STATUS,"&Status Bar",0
+    db MENU_END,"&View",0
+
+    db CMD_HELP,"&Help",0
+    db 0
+    db CMD_ABOUT,"&About",0
+    db MENU_END,"&Help",0
+    db MENU_END,0
+
+AccelTable ACCEL <FVIRTKEY or FCONTROL, 'N', CMD_NEW>
+           ACCEL <FVIRTKEY or FCONTROL, 'O', CMD_OPEN>
+           ACCEL <FVIRTKEY or FCONTROL, 'S', CMD_SAVE>
+           ACCEL <FVIRTKEY or FCONTROL or FSHIFT, 'S', CMD_SAVEAS>
+           ACCEL <FVIRTKEY or FCONTROL, 'P', CMD_PRINT>
+           ACCEL <FVIRTKEY or FCONTROL, 'F', CMD_FIND>
+           ACCEL <FVIRTKEY or FCONTROL, 'H', CMD_REPLACE>
+           ACCEL <FVIRTKEY or FCONTROL, 'G', CMD_GOTO>
+           ACCEL <FVIRTKEY, VK_F3, CMD_FINDNEXT>
+           ACCEL <FVIRTKEY, VK_F5, CMD_TIME>
+ACCEL_COUNT equ 10
+
+fWrap          dd 1
+fStatus        dd 1
+
+ALIGN 4
+GoToTemplate LABEL DWORD
+    dd DS_MODALFRAME or WS_POPUP or WS_CAPTION or WS_SYSMENU
+    dd 0
+    dw 2
+    dw 0,0,132,42
+    dw 0
+    dw 0
+    dw 'G','o',' ','t','o',' ','l','i','n','e',0
+    ALIGN 4
+    dd WS_CHILD or WS_VISIBLE or WS_BORDER or WS_TABSTOP or ES_NUMBER
+    dd 0
+    dw 7,7,118,12
+    dw IDC_LINE
+    dw 0FFFFh,0081h
+    dw 0
+    dw 0
+    ALIGN 4
+    dd WS_CHILD or WS_VISIBLE or WS_TABSTOP or BS_DEFPUSHBUTTON
+    dd 0
+    dw 41,24,50,14
+    dw IDOK
+    dw 0FFFFh,0080h
+    dw 'O','K',0
+    dw 0
+
+RichFormat LABEL BYTE
+    dd 92
+    dd CFM_FACE
+    dd 0,0,0,0
+    db 0,0
+    dw 'C','o','u','r','i','e','r',0
+    dw 24 dup(0),0
+
+.data?
+
+hInst           dd ?
+hMain           dd ?
+hEdit           dd ?
+hStatus         dd ?
+hFind           dd ?
+hEditMenu       dd ?
+FindMsgId       dd ?
+fDirty          db ?
+PathBuffer      db PATH_CAP dup(?)
+TitleBuffer     db TITLE_CAP dup(?)
+FindBuffer      db FIND_CAP dup(?)
+ReplaceBuffer   db FIND_CAP dup(?)
+DateTimeBuffer  db 64 dup(?)
+StatusBuffer    db 32 dup(?)
+IoSize          dd ?
+PrintDC         dd ?
+LineNumber      dd ?
+ClientSize      dd ?
+
+MainClass       WNDCLASS <>
+MainMessage     MSG <>
+FileDialog      OPENFILENAMEA <>
+FindDialog      FINDREPLACEA <>
+FindWork        FINDTEXTEXA <>
+FontDialog      CHOOSEFONTW <>
+FontLog         LOGFONTW <>
+PrintDialog     PRINTDLGA <>
+PrintInfo       DOCINFOA <>
+PrintRange      FORMATRANGE <>
+SetupDialog     PAGESETUPDLGA <>
+ClockValue      SYSTEMTIME <>
+Selection       CHARRANGE <>
+TextStream      EDITSTREAM <>
+
+.code
+
+BuildTitle proc near
+    lea edi, TitleBuffer
+    lea esi, PathBuffer
+    cmp byte ptr [esi], 0
+    jne btCopy
+    lea esi, Untitled
+btCopy:
+    lodsb
+    test al, al
+    jz btMarked
+    stosb
+    jmp btCopy
+btMarked:
+    cmp fDirty, 0
+    je btTail
+    mov al, '*'
+    stosb
+btTail:
+    lea esi, TitleTail
+btTailLoop:
+    lodsb
+    stosb
+    test al, al
+    jne btTailLoop
+    ret
+BuildTitle endp
+
+ApplyTitle proc near
+    call BuildTitle
+    push OFFSET TitleBuffer
+    push 0
+    push WM_SETTEXT
+    push hMain
+    call [_imp__SendMessageA@16]
+    ret
+ApplyTitle endp
+
+ParseArguments proc near
+    call [_imp__GetCommandLineA@0]
+    mov esi, eax
+    mov dl, ' '
+    cmp byte ptr [esi], '"'
+    jne paSkipProgram
+    inc esi
+    mov dl, '"'
+paSkipProgram:
+    lodsb
+    test al, al
+    jz paNone
+    cmp al, dl
+    jne paSkipProgram
+paWhitespace:
+    cmp byte ptr [esi], ' '
+    jne paArgument
+    inc esi
+    jmp paWhitespace
+paArgument:
+    cmp byte ptr [esi], 0
+    je paNone
+    mov dl, 0
+    cmp byte ptr [esi], '"'
+    jne paCopyStart
+    inc esi
+    mov dl, '"'
+paCopyStart:
+    lea edi, PathBuffer
+    mov ecx, PATH_CAP-1
+paCopy:
+    lodsb
+    test al, al
+    jz paDone
+    cmp al, dl
+    je paDone
+    stosb
+    loop paCopy
+paDone:
+    mov byte ptr [edi], 0
+    ret
+paNone:
+    mov byte ptr [PathBuffer], 0
+    ret
+ParseArguments endp
+
+BuildMenus proc near
+    call [_imp__CreateMenu@0]
+    mov ebx, eax
+    lea esi, MenuSpec
+bmPopup:
+    call [_imp__CreatePopupMenu@0]
+    mov edi, eax
+    cmp byte ptr [esi], CMD_UNDO
+    jne bmItem
+    mov hEditMenu, edi
+bmItem:
+    lodsb
+    movzx edx, al
+    cmp al, MENU_END
+    je bmAttach
+    test al, al
+    jz bmSeparator
+    mov ecx, esi
+bmItemText:
+    lodsb
+    test al, al
+    jne bmItemText
+    push ecx
+    push edx
+    push MF_STRING
+    push edi
+    call [_imp__AppendMenuA@16]
+    jmp bmItem
+bmSeparator:
+    push 0
+    push 0
+    push MF_SEPARATOR
+    push edi
+    call [_imp__AppendMenuA@16]
+    jmp bmItem
+bmAttach:
+    cmp byte ptr [esi], 0
+    jz bmDone
+    mov ecx, esi
+bmTopText:
+    lodsb
+    test al, al
+    jne bmTopText
+    push ecx
+    push edi
+    push MF_POPUP
+    push ebx
+    call [_imp__AppendMenuA@16]
+    jmp bmPopup
+bmDone:
+    push ebx
+    push hMain
+    call [_imp__SetMenu@8]
+    ret
+BuildMenus endp
+
+PickPath proc near mode:DWORD
+    mov FileDialog.lStructSize, SIZEOF OPENFILENAMEA
+    mov eax, hMain
+    mov FileDialog.hwndOwner, eax
+    mov FileDialog.lpstrFilter, OFFSET FileFilter
+    mov FileDialog.lpstrFile, OFFSET PathBuffer
+    mov FileDialog.nMaxFile, PATH_CAP
+    cmp mode, 0
+    jne ppSave
+    mov FileDialog.Flags, OFN_FILEMUSTEXIST or OFN_PATHMUSTEXIST or OFN_HIDEREADONLY
+    lea eax, FileDialog
+    push eax
+    call [_imp__GetOpenFileNameA@4]
+    ret
+ppSave:
+    mov FileDialog.Flags, OFN_PATHMUSTEXIST or OFN_HIDEREADONLY or OFN_OVERWRITEPROMPT
+    lea eax, FileDialog
+    push eax
+    call [_imp__GetSaveFileNameA@4]
+    ret
+PickPath endp
+
+ApplyFont proc near
+    push OFFSET RichFormat
+    push SCF_ALL
+    push EM_SETCHARFORMAT
+    push hEdit
+    call [_imp__SendMessageA@16]
+    ret
+ApplyFont endp
+
+StreamRead proc cookie:DWORD, buffer:DWORD, count:DWORD, done:DWORD
+    push 0
+    push done
+    push count
+    push buffer
+    push cookie
+    call [_imp__ReadFile@20]
+    xor eax, 1
+    ret
+StreamRead endp
+
+StreamWrite proc cookie:DWORD, buffer:DWORD, count:DWORD, done:DWORD
+    push 0
+    push done
+    push count
+    push buffer
+    push cookie
+    call [_imp__WriteFile@20]
+    xor eax, 1
+    ret
+StreamWrite endp
+
+LoadPath proc near
+    push 0
+    push FILE_ATTRIBUTE_NORMAL
+    push OPEN_EXISTING
+    push 0
+    push FILE_SHARE_READ
+    push GENERIC_READ
+    push OFFSET PathBuffer
+    call [_imp__CreateFileA@28]
+    cmp eax, INVALID_HANDLE_VALUE
+    je lpDone
+    push eax
+    mov TextStream.dwCookie, eax
+    mov TextStream.dwError, 0
+    mov TextStream.pfnCallback, OFFSET StreamRead
+    push OFFSET TextStream
+    push SF_TEXT
+    push EM_STREAMIN
+    push hEdit
+    call [_imp__SendMessageA@16]
+lpClose:
+    call [_imp__CloseHandle@4]
+    cmp TextStream.dwError, 0
+    jne lpDone
+    call ApplyFont
+    mov fDirty, 0
+    call ApplyTitle
+    mov eax, 1
+    ret
+lpDone:
+    xor eax, eax
+    ret
+LoadPath endp
+
+SavePath proc near
+    push 0
+    push FILE_ATTRIBUTE_NORMAL
+    push CREATE_ALWAYS
+    push 0
+    push 0
+    push GENERIC_WRITE
+    push OFFSET PathBuffer
+    call [_imp__CreateFileA@28]
+    cmp eax, INVALID_HANDLE_VALUE
+    je spDone
+    push eax
+    mov TextStream.dwCookie, eax
+    mov TextStream.dwError, 0
+    mov TextStream.pfnCallback, OFFSET StreamWrite
+    push OFFSET TextStream
+    push SF_TEXT
+    push EM_STREAMOUT
+    push hEdit
+    call [_imp__SendMessageA@16]
+    call [_imp__CloseHandle@4]
+    cmp TextStream.dwError, 0
+    jne spDone
+    mov fDirty, 0
+    call ApplyTitle
+    mov eax, 1
+    ret
+spDone:
+    xor eax, eax
+    ret
+SavePath endp
+
+SaveCurrent proc near
+    cmp byte ptr [PathBuffer], 0
+    jne scWrite
+    push 1
+    call PickPath
+    test eax, eax
+    jz scDone
+scWrite:
+    call SavePath
+scDone:
+    ret
+SaveCurrent endp
+
+MaybeSave proc near
+    cmp fDirty, 0
+    je msContinue
+    push MB_YESNOCANCEL or MB_ICONQUESTION
+    push OFFSET AppName
+    push OFFSET SaveQuestion
+    push hMain
+    call [_imp__MessageBoxA@16]
+    cmp eax, IDYES
+    je msSave
+    cmp eax, IDNO
+    je msContinue
+    xor eax, eax
+    ret
+msSave:
+    call SaveCurrent
+    ret
+msContinue:
+    mov eax, 1
+    ret
+MaybeSave endp
+
+InsertDateTime proc near
+    push OFFSET ClockValue
+    call [_imp__GetLocalTime@4]
+    push 64
+    push OFFSET DateTimeBuffer
+    push 0
+    push OFFSET ClockValue
+    push DATE_SHORTDATE
+    push LOCALE_USER_DEFAULT
+    call [_imp__GetDateFormatA@24]
+    lea edi, DateTimeBuffer
+    mov ecx, 64
+    xor eax, eax
+    repne scasb
+    dec edi
+    mov byte ptr [edi], ' '
+    inc edi
+    push 32
+    push edi
+    push 0
+    push OFFSET ClockValue
+    push 0
+    push LOCALE_USER_DEFAULT
+    call [_imp__GetTimeFormatA@24]
+    push OFFSET DateTimeBuffer
+    push TRUE
+    push EM_REPLACESEL
+    push hEdit
+    call [_imp__SendMessageA@16]
+    ret
+InsertDateTime endp
+
+ToggleWrap proc near
+    xor fWrap, 1
+    xor eax, eax
+    cmp fWrap, eax
+    jne twApply
+    dec eax
+twApply:
+    push eax
+    push 0
+    push EM_SETTARGETDEVICE
+    push hEdit
+    call [_imp__SendMessageA@16]
+    ret
+ToggleWrap endp
+
+ChooseEditorFont proc near
+    mov FontDialog.lStructSize, SIZEOF CHOOSEFONTW
+    mov eax, hMain
+    mov FontDialog.hwndOwner, eax
+    mov FontDialog.lpLogFont, OFFSET FontLog
+    mov FontDialog.Flags, CF_SCREENFONTS or CF_EFFECTS
+    push OFFSET FontDialog
+    call [_imp__ChooseFontW@4]
+    test eax, eax
+    jz cefDone
+    mov dword ptr [RichFormat+4], CFM_FACE or CFM_SIZE or CFM_BOLD or CFM_ITALIC
+    mov dword ptr [RichFormat+8], 0
+    cmp FontLog.lfWeight, FW_BOLD
+    jl cefItalic
+    or dword ptr [RichFormat+8], CFE_BOLD
+cefItalic:
+    cmp FontLog.lfItalic, 0
+    je cefSize
+    or dword ptr [RichFormat+8], CFE_ITALIC
+cefSize:
+    mov eax, FontDialog.iPointSize
+    add eax, eax
+    mov dword ptr [RichFormat+12], eax
+    lea esi, FontLog.lfFaceName
+    mov edi, OFFSET RichFormat+26
+    mov ecx, LF_FACESIZE/2
+    rep movsd
+    call ApplyFont
+cefDone:
+    ret
+ChooseEditorFont endp
+
+InitFind proc near
+    mov FindDialog.lStructSize, SIZEOF FINDREPLACEA
+    mov eax, hMain
+    mov FindDialog.hwndOwner, eax
+    mov FindDialog.lpstrFindWhat, OFFSET FindBuffer
+    mov FindDialog.wFindWhatLen, FIND_CAP
+    mov FindDialog.lpstrReplaceWith, OFFSET ReplaceBuffer
+    mov FindDialog.wReplaceWithLen, FIND_CAP
+    mov FindDialog.Flags, FR_DOWN
+    ret
+InitFind endp
+
+FindNext proc near
+    push OFFSET FindWork.chrg
+    push 0
+    push EM_EXGETSEL
+    push hEdit
+    call [_imp__SendMessageA@16]
+    mov eax, FindDialog.Flags
+    test eax, FR_DOWN
+    jz fnUp
+    mov edx, FindWork.chrg.cpMax
+    mov FindWork.chrg.cpMin, edx
+    mov FindWork.chrg.cpMax, -1
+    jmp fnRange
+fnUp:
+    mov FindWork.chrg.cpMax, 0
+fnRange:
+    mov FindWork.lpstrText, OFFSET FindBuffer
+    and eax, FR_DOWN or FR_WHOLEWORD or FR_MATCHCASE
+    push OFFSET FindWork
+    push eax
+    push EM_FINDTEXTEXA
+    push hEdit
+    call [_imp__SendMessageA@16]
+    cmp eax, -1
+    je fnMissing
+    push OFFSET FindWork.chrgText
+    push 0
+    push EM_EXSETSEL
+    push hEdit
+    call [_imp__SendMessageA@16]
+    push 0
+    push 0
+    push EM_SCROLLCARET
+    push hEdit
+    call [_imp__SendMessageA@16]
+    mov eax, 1
+    ret
+fnMissing:
+    xor eax, eax
+    ret
+FindNext endp
+
+HandleFindMessage proc near
+    mov eax, FindDialog.Flags
+    test eax, FR_DIALOGTERM
+    jz hfmActive
+    mov hFind, 0
+    ret
+hfmActive:
+    test eax, FR_REPLACEALL
+    jz hfmOne
+    or FindDialog.Flags, FR_DOWN
+    push 0
+    push 0
+    push EM_SETSEL
+    push hEdit
+    call [_imp__SendMessageA@16]
+hfmLoop:
+    call FindNext
+    test eax, eax
+    jz hfmDone
+    push OFFSET ReplaceBuffer
+    push TRUE
+    push EM_REPLACESEL
+    push hEdit
+    call [_imp__SendMessageA@16]
+    jmp hfmLoop
+hfmOne:
+    test eax, FR_REPLACE
+    jz hfmFind
+    push OFFSET ReplaceBuffer
+    push TRUE
+    push EM_REPLACESEL
+    push hEdit
+    call [_imp__SendMessageA@16]
+hfmFind:
+    call FindNext
+hfmDone:
+    ret
+HandleFindMessage endp
+
+UpdateStatus proc near
+    cmp fStatus, 0
+    je usDone
+    push OFFSET Selection
+    push 0
+    push EM_EXGETSEL
+    push hEdit
+    call [_imp__SendMessageA@16]
+    push Selection.cpMax
+    push 0
+    push EM_EXLINEFROMCHAR
+    push hEdit
+    call [_imp__SendMessageA@16]
+    mov LineNumber, eax
+    push 0
+    push eax
+    push EM_LINEINDEX
+    push hEdit
+    call [_imp__SendMessageA@16]
+    mov edx, Selection.cpMax
+    sub edx, eax
+    inc edx
+    mov eax, LineNumber
+    inc eax
+    push edx
+    push eax
+    push OFFSET StatusFormat
+    push OFFSET StatusBuffer
+    call [_imp__wsprintfA]
+    add esp, 16
+    push OFFSET StatusBuffer
+    push 0
+    push WM_SETTEXT
+    push hStatus
+    call [_imp__SendMessageA@16]
+usDone:
+    ret
+UpdateStatus endp
+
+Relayout proc near
+    push ClientSize
+    push 0
+    push WM_SIZE
+    push hMain
+    call [_imp__SendMessageA@16]
+    ret
+Relayout endp
+
+ShowPageSetup proc near
+    mov SetupDialog.lStructSize, SIZEOF PAGESETUPDLGA
+    mov eax, hMain
+    mov SetupDialog.hwndOwner, eax
+    push OFFSET SetupDialog
+    call [_imp__PageSetupDlgA@4]
+    ret
+ShowPageSetup endp
+
+PrintDocument proc near
+    mov PrintDialog.lStructSize, SIZEOF PRINTDLGA
+    mov eax, hMain
+    mov PrintDialog.hwndOwner, eax
+    mov PrintDialog.Flags, PD_RETURNDC or PD_NOPAGENUMS or PD_NOSELECTION
+    push OFFSET PrintDialog
+    call [_imp__PrintDlgA@4]
+    test eax, eax
+    jz pdDone
+    mov eax, PrintDialog.hDC
+    mov PrintDC, eax
+    mov PrintInfo.cbSize, SIZEOF DOCINFOA
+    mov PrintInfo.lpszDocName, OFFSET AppName
+    push OFFSET PrintInfo
+    push eax
+    call [_imp__StartDocA@8]
+    mov eax, PrintDC
+    mov PrintRange.hdc, eax
+    mov PrintRange.hdcTarget, eax
+    push HORZSIZE
+    push eax
+    call [_imp__GetDeviceCaps@8]
+    imul eax, 14400
+    xor edx, edx
+    mov ecx, 254
+    div ecx
+    mov PrintRange.rc.right, eax
+    mov PrintRange.rcPage.right, eax
+    push VERTSIZE
+    push PrintDC
+    call [_imp__GetDeviceCaps@8]
+    imul eax, 14400
+    xor edx, edx
+    mov ecx, 254
+    div ecx
+    mov PrintRange.rc.bottom, eax
+    mov PrintRange.rcPage.bottom, eax
+    push 0
+    push 0
+    push WM_GETTEXTLENGTH
+    push hEdit
+    call [_imp__SendMessageA@16]
+    mov IoSize, eax
+    mov PrintRange.chrg.cpMin, 0
+    mov PrintRange.chrg.cpMax, eax
+pdPage:
+    push PrintDC
+    call [_imp__StartPage@4]
+    push OFFSET PrintRange
+    push TRUE
+    push EM_FORMATRANGE
+    push hEdit
+    call [_imp__SendMessageA@16]
+    mov PrintRange.chrg.cpMin, eax
+    push PrintDC
+    call [_imp__EndPage@4]
+    mov eax, PrintRange.chrg.cpMin
+    cmp eax, IoSize
+    jl pdPage
+    push 0
+    push 0
+    push EM_FORMATRANGE
+    push hEdit
+    call [_imp__SendMessageA@16]
+    push PrintDC
+    call [_imp__EndDoc@4]
+    push PrintDC
+    call [_imp__DeleteDC@4]
+pdDone:
+    ret
+PrintDocument endp
+
+GoToDialogProc proc hDlg:DWORD, uMsg:DWORD, wParam:DWORD, lParam:DWORD
+    cmp uMsg, WM_COMMAND
+    jne gdpNo
+    mov eax, wParam
+    and eax, 0FFFFh
+    cmp eax, IDOK
+    je gdpRead
+    cmp eax, IDCANCEL
+    jne gdpNo
+    xor eax, eax
+    jmp gdpClose
+gdpRead:
+    push FALSE
+    push 0
+    push IDC_LINE
+    push hDlg
+    call [_imp__GetDlgItemInt@16]
+gdpClose:
+    push eax
+    push hDlg
+    call [_imp__EndDialog@8]
+    mov eax, 1
+    ret
+gdpNo:
+    xor eax, eax
+    ret
+GoToDialogProc endp
+
+GoToLine proc near
+    push 0
+    push OFFSET GoToDialogProc
+    push hMain
+    push OFFSET GoToTemplate
+    push hInst
+    call [_imp__DialogBoxIndirectParamA@20]
+    test eax, eax
+    jle gtlDone
+    dec eax
+    push 0
+    push eax
+    push EM_LINEINDEX
+    push hEdit
+    call [_imp__SendMessageA@16]
+    cmp eax, -1
+    je gtlDone
+    mov edx, eax
+    push edx
+    push edx
+    push EM_SETSEL
+    push hEdit
+    call [_imp__SendMessageA@16]
+    push 0
+    push 0
+    push EM_SCROLLCARET
+    push hEdit
+    call [_imp__SendMessageA@16]
+gtlDone:
+    ret
+GoToLine endp
+
+MainEntry proc near
+    push 0
+    call [_imp__GetModuleHandleA@4]
+    mov hInst, eax
+    push OFFSET RichDll
+    call [_imp__LoadLibraryA@4]
+    push OFFSET FindMessage
+    call [_imp__RegisterWindowMessageA@4]
+    mov FindMsgId, eax
+    mov MainClass.lpfnWndProc, OFFSET WindowProc
+    mov eax, hInst
+    mov MainClass.hInstance, eax
+    mov MainClass.lpszClassName, OFFSET AppName
+    push OFFSET MainClass
+    call [_imp__RegisterClassA@4]
+    call ParseArguments
+    push 0
+    push hInst
+    push 0
+    push 0
+    push 640
+    push 800
+    push CW_USEDEFAULT
+    push CW_USEDEFAULT
+    push WS_OVERLAPPEDWINDOW or WS_VISIBLE
+    push OFFSET AppName
+    push OFFSET AppName
+    push 0
+    call [_imp__CreateWindowExA@48]
+    cmp byte ptr [PathBuffer], 0
+    je meTitle
+    call LoadPath
+    test eax, eax
+    jnz meReady
+meTitle:
+    mov fDirty, 0
+    call ApplyTitle
+meReady:
+    push ACCEL_COUNT
+    push OFFSET AccelTable
+    call [_imp__CreateAcceleratorTableA@8]
+    mov ebx, eax
+meLoop:
+    push 0
+    push 0
+    push 0
+    push OFFSET MainMessage
+    call [_imp__GetMessageA@16]
+    test eax, eax
+    jle meDone
+    mov eax, hFind
+    test eax, eax
+    jz meAccel
+    push OFFSET MainMessage
+    push eax
+    call [_imp__IsDialogMessageA@8]
+    test eax, eax
+    jnz meLoop
+meAccel:
+    push OFFSET MainMessage
+    push ebx
+    push hMain
+    call [_imp__TranslateAcceleratorA@12]
+    test eax, eax
+    jnz meLoop
+    push OFFSET MainMessage
+    call [_imp__TranslateMessage@4]
+    push OFFSET MainMessage
+    call [_imp__DispatchMessageA@4]
+    jmp meLoop
+meDone:
+    push MainMessage.wParam
+    call [_imp__ExitProcess@4]
+MainEntry endp
+
+WindowProc proc uses ebx esi edi hWnd:HWND, uMsg:UINT, wParam:WPARAM, lParam:LPARAM
+    mov ecx, uMsg
+    mov eax, FindMsgId
+    cmp ecx, eax
+    je wpFindMessage
+    dec ecx
+    je wpCreate
+    dec ecx
+    je wpDestroy
+    sub ecx, WM_SIZE-WM_DESTROY
+    je wpSize
+    sub ecx, WM_CLOSE-WM_SIZE
+    je wpClose
+    sub ecx, WM_NOTIFY-WM_CLOSE
+    je wpNotify
+    sub ecx, WM_COMMAND-WM_NOTIFY
+    je wpCommand
+    dec ecx
+    je wpSystem
+    jmp wpDefault
+
+wpCreate:
+    mov eax, hWnd
+    mov hMain, eax
+    push 0
+    push hInst
+    push IDC_EDIT
+    push hWnd
+    push 0
+    push 0
+    push 0
+    push 0
+    push WS_CHILD or WS_VISIBLE or WS_BORDER or ES_MULTILINE or ES_AUTOVSCROLL or WS_VSCROLL
+    push 0
+    push OFFSET RichClass
+    push 0
+    call [_imp__CreateWindowExA@48]
+    mov hEdit, eax
+    push ENM_CHANGE or ENM_SELCHANGE or ENM_MOUSEEVENTS
+    push 0
+    push EM_SETEVENTMASK
+    push eax
+    call [_imp__SendMessageA@16]
+    push 07FFFFFFEh
+    push 0
+    push EM_EXLIMITTEXT
+    push hEdit
+    call [_imp__SendMessageA@16]
+    call ApplyFont
+    push FALSE
+    push hWnd
+    call [_imp__GetSystemMenu@8]
+    push OFFSET TxtSave
+    push CMD_SAVE
+    push MF_STRING
+    push eax
+    call [_imp__AppendMenuA@16]
+    call BuildMenus
+    push 0
+    push hInst
+    push 0
+    push hWnd
+    push 0
+    push 0
+    push 0
+    push 0
+    push WS_CHILD or WS_VISIBLE
+    push 0
+    push OFFSET StaticClass
+    push WS_EX_STATICEDGE
+    call [_imp__CreateWindowExA@48]
+    mov hStatus, eax
+    call UpdateStatus
+    jmp wpHandled
+
+wpFindMessage:
+    call HandleFindMessage
+    jmp wpHandled
+
+wpSystem:
+    mov eax, wParam
+    cmp eax, CMD_SAVE
+    jne wpDefault
+    call SaveCurrent
+    jmp wpHandled
+
+wpCommand:
+    mov eax, wParam
+    cmp eax, (EN_CHANGE shl 16) or IDC_EDIT
+    je wpDirty
+    and eax, 0FFFFh
+    test eax, eax
+    jz wpHandled
+    cmp eax, CMD_UNDO
+    jbe wpDirectEdit
+    sub eax, CMD_NEW
+    cmp eax, CMD_ABOUT-CMD_NEW
+    ja wpHandled
+    movsx eax, word ptr [wpCommandTable+eax*2]
+    add eax, OFFSET wpCommandTable
+    call eax
+    jmp wpHandled
+
+wpCommandTable:
+    dw wpNew-wpCommandTable
+    dw wpOpen-wpCommandTable
+    dw SaveCurrent-wpCommandTable
+    dw wpSaveAs-wpCommandTable
+    dw ShowPageSetup-wpCommandTable
+    dw PrintDocument-wpCommandTable
+    dw wpExit-wpCommandTable
+    dw wpFind-wpCommandTable
+    dw FindNext-wpCommandTable
+    dw wpReplace-wpCommandTable
+    dw GoToLine-wpCommandTable
+    dw wpSelectAll-wpCommandTable
+    dw InsertDateTime-wpCommandTable
+    dw ToggleWrap-wpCommandTable
+    dw ChooseEditorFont-wpCommandTable
+    dw wpStatus-wpCommandTable
+    dw wpHelp-wpCommandTable
+    dw wpAbout-wpCommandTable
+
+wpDirectEdit:
+    add eax, WM_CUT-1
+    push 0
+    push 0
+    push eax
+    push hEdit
+    call [_imp__SendMessageA@16]
+    jmp wpHandled
+
+wpNew:
+    call MaybeSave
+    test eax, eax
+    jz wpCommandDone
+    mov byte ptr [PathBuffer], 0
+    push 0
+    push 0
+    push WM_SETTEXT
+    push hEdit
+    call [_imp__SendMessageA@16]
+    mov fDirty, 0
+    call ApplyTitle
+    ret
+
+wpOpen:
+    call MaybeSave
+    test eax, eax
+    jz wpCommandDone
+    push 0
+    call PickPath
+    test eax, eax
+    jz wpCommandDone
+    call LoadPath
+    ret
+
+wpSaveAs:
+    push 1
+    call PickPath
+    test eax, eax
+    jz wpCommandDone
+    call SavePath
+    ret
+
+wpExit:
+    push 0
+    push 0
+    push WM_CLOSE
+    push hWnd
+    call [_imp__SendMessageA@16]
+    ret
+
+wpFind:
+    call InitFind
+    push OFFSET FindDialog
+    call [_imp__FindTextA@4]
+    mov hFind, eax
+    ret
+
+wpReplace:
+    call InitFind
+    push OFFSET FindDialog
+    call [_imp__ReplaceTextA@4]
+    mov hFind, eax
+    ret
+
+wpSelectAll:
+    push -1
+    push 0
+    push EM_SETSEL
+    push hEdit
+    call [_imp__SendMessageA@16]
+    ret
+
+wpStatus:
+    xor fStatus, 1
+    call Relayout
+    call UpdateStatus
+    ret
+
+wpHelp:
+    mov edx, OFFSET HelpText
+    jmp wpInfo
+wpAbout:
+    mov edx, OFFSET AboutText
+wpInfo:
+    push MB_OK or MB_ICONINFORMATION
+    push OFFSET AppName
+    push edx
+    push hWnd
+    call [_imp__MessageBoxA@16]
+wpCommandDone:
+    ret
+
+wpDirty:
+    cmp fDirty, 0
+    jne wpHandled
+    mov fDirty, 1
+    call ApplyTitle
+    jmp wpHandled
+
+wpNotify:
+    mov edx, lParam
+    mov eax, [edx+8]
+    cmp eax, EN_SELCHANGE
+    je wpCaret
+    cmp eax, EN_MSGFILTER
+    jne wpHandled
+    cmp dword ptr [edx+12], WM_RBUTTONUP
+    jne wpHandled
+    call [_imp__GetMessagePos@0]
+    movsx ecx, ax
+    sar eax, 16
+    push 0
+    push hWnd
+    push 0
+    push eax
+    push ecx
+    push TPM_RIGHTBUTTON
+    push hEditMenu
+    call [_imp__TrackPopupMenu@28]
+    mov eax, 1
+    ret
+wpCaret:
+    call UpdateStatus
+    jmp wpHandled
+
+wpSize:
+    mov edx, lParam
+    mov ClientSize, edx
+    movzx esi, dx
+    shr edx, 16
+    mov edi, edx
+    mov eax, SWP_NOZORDER or SWP_HIDEWINDOW
+    cmp fStatus, 0
+    je wpSizeStatus
+    sub edi, STATUS_HEIGHT
+    mov eax, SWP_NOZORDER or SWP_SHOWWINDOW
+wpSizeStatus:
+    push eax
+    push STATUS_HEIGHT
+    push esi
+    push edi
+    push 0
+    push 0
+    push hStatus
+    call [_imp__SetWindowPos@28]
+wpSizeEdit:
+    push SWP_NOZORDER
+    push edi
+    push esi
+    push 0
+    push 0
+    push 0
+    push hEdit
+    call [_imp__SetWindowPos@28]
+    jmp wpHandled
+
+wpClose:
+    call MaybeSave
+    test eax, eax
+    jz wpHandled
+    jmp wpDefault
+
+wpDestroy:
+    push 0
+    call [_imp__ExitProcess@4]
+wpHandled:
+    xor eax, eax
+    ret
+
+wpDefault:
+    push lParam
+    push wParam
+    push uMsg
+    push hWnd
+    call [_imp__DefWindowProcA@16]
+    ret
+WindowProc endp
+
+END MainEntry
